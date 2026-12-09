@@ -18,6 +18,17 @@ Use Node.js 20.19+ (or a compatible newer LTS) for the test tooling.
 Before deploying, also run `npx tsc --noEmit`, `npm run lint` and `npm run build`.
 The real CAPTCHA and analysis flow still require a manual check in protected QA.
 
+## Browser regression tests
+
+After installing the project dependencies, run:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright starts Next.js on loopback port 3015. It simulates Turnstile and detector responses in Chromium, blocks external browser requests, and uses a synthetic image. The backend HTTP suite covers the API contract separately. No provider credentials are needed.
+
 ## Dependency maintenance
 
 Next.js and `eslint-config-next` are pinned together at `16.4.6`; React and React
