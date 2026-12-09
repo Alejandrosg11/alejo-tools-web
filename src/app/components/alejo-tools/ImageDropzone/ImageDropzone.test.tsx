@@ -497,10 +497,11 @@ describe("approved rate-limit notice", () => {
 });
 
 describe("analysis recovery", () => {
-  it.each(["cancel", "timeout", "network"] as const)("recovers from %s and retries the same file only on request", async (failure) => {
+  it.each(["cancel", "timeout", "network", "server"] as const)("recovers from %s and retries the same file only on request", async (failure) => {
     vi.useFakeTimers();
     fetchMock.mockImplementationOnce((_url, options) => {
       if (failure === "network") return Promise.reject(new TypeError("Network failure"));
+      if (failure === "server") return Promise.resolve(new Response("{}", { status: 503 }));
 
       return new Promise<Response>((_resolve, reject) => {
         const signal = options?.signal;
@@ -520,11 +521,12 @@ describe("analysis recovery", () => {
       cancel: "Análisis cancelado",
       timeout: "El análisis tardó demasiado",
       network: "No se pudo conectar",
+      server: "El servicio no está disponible",
     }[failure];
     expect(screen.getByRole("alert").textContent).toContain(message);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(failure !== "network");
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(failure === "cancel" || failure === "timeout");
 
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reintentar análisis" })));
     expect(fetchMock).toHaveBeenCalledTimes(2);
