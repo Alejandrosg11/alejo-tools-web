@@ -75,9 +75,13 @@ const getSafeErrorMessage = (status: number, backendErrorCode?: string): string 
 	}
 };
 
+const ANALYSIS_TIMEOUT_MS = 30_000;
+
 export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 	const inputRef = useRef<HTMLInputElement>(null);
 	const dragDepth = useRef(0);
+	const activeAnalysis = useRef<AbortController | null>(null);
+	const [retryFile, setRetryFile] = useState<File | null>(null);
 	const [isDragging, setIsDragging] = useState(false);
 	const turnstileContainerRef = useRef<HTMLDivElement>(null);
 	const turnstileWidgetIdRef = useRef<string | null>(null);
@@ -176,7 +180,16 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 		};
 	}, [previewUrl]);
 
+	useEffect(() => () => {
+		activeAnalysis.current?.abort("unmount");
+	}, []);
+
 	const runDetection = useCallback(async (selectedFile: File, verificationToken?: string) => {
+		if (activeAnalysis.current) return;
+
+		const controller = new AbortController();
+		activeAnalysis.current = controller;
+		const timeout = window.setTimeout(() => controller.abort("timeout"), ANALYSIS_TIMEOUT_MS);
 		let needsVerification = false;
 		try {
 			setIsAnalyzing(true);
@@ -204,7 +217,9 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 				method: "POST",
 				headers: requestHeaders,
 				body: formData,
+				signal: controller.signal,
 			});
+			controller.signal.throwIfAborted();
 
 			const refreshedSessionToken = response.headers.get(BOT_SESSION_HEADER);
 			if (refreshedSessionToken) {
@@ -227,6 +242,7 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 					backendErrorCode = "";
 				}
 
+				controller.signal.throwIfAborted();
 				if (response.status === 429) {
 					const limit = readRateLimit(errorPayload, response.headers);
 					setRateLimit(limit);
@@ -256,11 +272,13 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 					return;
 				}
 
+				if (response.status >= 500) setRetryFile(selectedFile);
 				setErrorMessage(getSafeErrorMessage(response.status, backendErrorCode));
 				return;
 			}
 
 			const data = (await response.json()) as DetectorApiResponse;
+			controller.signal.throwIfAborted();
 			const result: DetectorResult = {
 				percentage: data.result.percentage,
 				label: data.result.label,
@@ -272,23 +290,35 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 			lastSuccessful.current = { file: selectedFile, result };
 			onResult(result);
 		} catch {
-			setErrorMessage("No se pudo conectar con el servicio de análisis. Intenta de nuevo.");
-			onResult(null);
+			const reason = controller.signal.reason;
+			if (reason !== "unmount") {
+				setRetryFile(selectedFile);
+				setErrorMessage(reason === "timeout"
+					? "El análisis tardó demasiado. Puedes reintentar con la misma imagen."
+					: reason === "cancel"
+						? "Análisis cancelado. Puedes reintentar con la misma imagen."
+						: "No se pudo conectar con el servicio de análisis. Intenta de nuevo.");
+				onResult(null);
+			}
 		} finally {
-			if (isBotProtectionEnabled) {
-				resetTurnstileWidgetSafely();
-			}
+			window.clearTimeout(timeout);
+			activeAnalysis.current = null;
+			if (controller.signal.reason !== "unmount") {
+				if (isBotProtectionEnabled) {
+					resetTurnstileWidgetSafely();
+				}
 
-			setTurnstileRetryCount(0);
-			setIsVerificationLoading(false);
-			// A rejected session hands the same file to Turnstile. Do not undo
-			// that transition when this request finishes.
-			if (!needsVerification) {
-				setPendingFile(null);
-				setIsVerificationModalOpen(false);
-			}
+				setTurnstileRetryCount(0);
+				setIsVerificationLoading(false);
+				// A rejected session hands the same file to Turnstile. Do not undo
+				// that transition when this request finishes.
+				if (!needsVerification) {
+					setPendingFile(null);
+					setIsVerificationModalOpen(false);
+				}
 
-			setIsAnalyzing(false);
+				setIsAnalyzing(false);
+			}
 		}
 	}, [botSessionToken, clearBotSessionToken, isBotProtectionEnabled, onResult, resetTurnstileWidgetSafely, saveBotSessionToken]);
 
@@ -458,6 +488,7 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 
 		setErrorMessage("");
 		setRateLimit(null);
+		setRetryFile(null);
 		onResult(null);
 
 		if (previewUrl) {
@@ -586,6 +617,7 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 					open={isVerificationModalOpen || isAnalyzing}
 					mode={isVerificationLoading || isAnalyzing ? "loading" : "verify"}
 					onCancel={closeVerificationModal}
+					onCancelAnalysis={isAnalyzing ? () => activeAnalysis.current?.abort("cancel") : undefined}
 					turnstileContainerRef={turnstileContainerRef}
 				/>
 			)}
@@ -608,7 +640,10 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 				</div>
 				{rateLimit && cooldownSeconds > 0 && <p className={styles.rateLimitTime} role="timer" aria-live="off" aria-label="Tiempo restante">{formatWait(cooldownSeconds)}</p>}
 			</section>
-			{errorMessage && <p className={styles.errorText}>{errorMessage}</p>}
+			{errorMessage && <p className={styles.errorText} role="alert">{errorMessage}</p>}
+			{retryFile && canUploadImage && (
+				<YellowButton Clickable={true} text="Reintentar análisis" Action={() => acceptFiles([retryFile])} />
+			)}
 		</section>
 	);
 }

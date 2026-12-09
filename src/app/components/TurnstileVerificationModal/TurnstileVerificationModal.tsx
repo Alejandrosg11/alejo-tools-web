@@ -8,6 +8,7 @@ type TurnstileVerificationModalProps = {
 	open: boolean;
 	mode?: "verify" | "loading";
 	onCancel: () => void;
+	onCancelAnalysis?: () => void;
 	turnstileContainerRef: RefObject<HTMLDivElement | null>;
 };
 
@@ -15,6 +16,7 @@ export default function TurnstileVerificationModal({
 	open,
 	mode = "verify",
 	onCancel,
+	onCancelAnalysis,
 	turnstileContainerRef,
 }: TurnstileVerificationModalProps) {
 	if (!open) {
@@ -39,6 +41,7 @@ export default function TurnstileVerificationModal({
 							Estamos analizando tu imagen. Esto puede tardar unos segundos.
 						</p>
 						<div className={styles.loadingSpinner} aria-hidden="true" />
+						{onCancelAnalysis && <YellowButton Clickable={true} text="Cancelar análisis" Action={onCancelAnalysis} />}
 					</>
 				) : (
 					<>

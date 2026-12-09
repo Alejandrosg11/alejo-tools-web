@@ -495,3 +495,41 @@ describe("approved rate-limit notice", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("analysis recovery", () => {
+  it.each(["cancel", "timeout", "network"] as const)("recovers from %s and retries the same file only on request", async (failure) => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementationOnce((_url, options) => {
+      if (failure === "network") return Promise.reject(new TypeError("Network failure"));
+
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = options?.signal;
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }).mockResolvedValueOnce(success());
+
+    const { file, onResult } = uploadSetup("valid-session");
+    fireEvent.drop(dropzone(), { dataTransfer: fileTransfer([file]) });
+    if (failure === "cancel") {
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancelar análisis" })));
+    } else {
+      await act(() => vi.advanceTimersByTimeAsync(failure === "timeout" ? 30_000 : 0));
+    }
+
+    const message = {
+      cancel: "Análisis cancelado",
+      timeout: "El análisis tardó demasiado",
+      network: "No se pudo conectar",
+    }[failure];
+    expect(screen.getByRole("alert").textContent).toContain(message);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(failure !== "network");
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reintentar análisis" })));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((fetchMock.mock.calls[1][1]?.body as FormData).get("image")).toBe(file);
+    expect(onResult).toHaveBeenLastCalledWith(expect.objectContaining(result));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
