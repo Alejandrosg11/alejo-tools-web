@@ -642,7 +642,9 @@ export default function ImageDropzone({ onResult }: ImageDropzoneProps) {
 			</section>
 			{errorMessage && <p className={styles.errorText} role="alert">{errorMessage}</p>}
 			{retryFile && canUploadImage && (
-				<YellowButton Clickable={true} text="Reintentar análisis" Action={() => acceptFiles([retryFile])} />
+				<div className={styles.retryAction}>
+					<YellowButton Clickable={true} text="Reintentar análisis" Action={() => acceptFiles([retryFile])} />
+				</div>
 			)}
 		</section>
 	);
